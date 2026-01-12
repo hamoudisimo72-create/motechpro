@@ -1,0 +1,997 @@
+"use client";
+
+import { useState, useEffect } from "react";
+import { motion, AnimatePresence } from "framer-motion";
+import { Lock, Loader2, Plus, LogOut, ChevronRight, Edit2, Share2, MessageSquare, Trash2, FolderOpen, Image as ImageIcon, RotateCcw, X, Shield, LayoutDashboard, Briefcase, User, Mail, UserCircle, Save, Sparkles } from "lucide-react";
+
+import { AdminSidebar } from "@/components/admin/admin-sidebar";
+import { AdminContentEditor } from "@/components/admin/admin-content";
+import { InputGroup, SectionCard, TextAreaGroup, ImageUpload, CompactCard, TagInput } from "@/components/admin/admin-components";
+import Image from "next/image";
+
+export default function AdminPage() {
+    const [isAuthenticated, setIsAuthenticated] = useState(false);
+    const [password, setPassword] = useState("");
+    const [loading, setLoading] = useState(true);
+    const [activeTab, setActiveTab] = useState("hero");
+    const [content, setContent] = useState<any>(null);
+    const [messages, setMessages] = useState<any[]>([]);
+    const [isSaving, setIsSaving] = useState(false);
+    const [expandedId, setExpandedId] = useState<string | null>(null);
+    const [cloudStatus, setCloudStatus] = useState<'loading' | 'connected' | 'local' | 'error'>('loading');
+
+    // Login State
+    const [error, setError] = useState("");
+    const [notification, setNotification] = useState<{ message: string, type: 'success' | 'error' } | null>(null);
+
+    useEffect(() => {
+        const loadData = async () => {
+            await Promise.all([fetchContent(), fetchMessages()]);
+            setLoading(false);
+        };
+        loadData();
+
+        // Real-time message polling (every 30 seconds)
+        const pollInterval = setInterval(fetchMessages, 30000);
+        return () => clearInterval(pollInterval);
+    }, []);
+
+    const showNotification = (message: string, type: 'success' | 'error' = 'success') => {
+        setNotification({ message, type });
+        // Auto dismiss after 4 seconds (User preference: 3-4s)
+        setTimeout(() => setNotification(null), 4000);
+    };
+
+    const fetchContent = async () => {
+        try {
+            const res = await fetch("/api/content");
+            const data = await res.json();
+            setContent(data);
+            if (data && data._source === 'cloud') {
+                setCloudStatus('connected');
+            } else if (data && data.error) {
+                setCloudStatus('error');
+            } else {
+                setCloudStatus('local');
+            }
+        } catch (error) {
+            console.error("Failed to load content", error);
+            setCloudStatus('error');
+        }
+    };
+
+    const fetchMessages = async () => {
+        try {
+            const res = await fetch("/api/messages");
+            const data = await res.json();
+
+            // If new messages arrived and we aren't on the messages tab, show a hint
+            if (messages.length > 0 && data.length > messages.length && activeTab !== "messages") {
+                showNotification(`New message from ${data[data.length - 1].name}!`, "success");
+            }
+
+            setMessages(data);
+        } catch (error) {
+            console.error("Failed to load messages", error);
+        }
+    };
+
+
+    const handleLogin = (e: React.FormEvent) => {
+        e.preventDefault();
+        const currentPassword = content?.settings?.adminPassword || "admin123";
+
+        if (password === currentPassword) {
+            setIsAuthenticated(true);
+            setError("");
+        } else {
+            setError("Invalid password");
+        }
+    };
+
+    const handleChange = (section: string, field: string, value: any, index?: number) => {
+        if (!content) return;
+
+        setContent((prev: any) => {
+            const next = JSON.parse(JSON.stringify(prev)); // Deep clone to avoid mutation
+
+            // Ensure section exists
+            if (!next[section]) {
+                if (section === 'branding') next[section] = { appName: "", logo: "" };
+                else if (section === 'settings') next[section] = { adminPassword: "admin123" };
+                else if (section === 'archive') next[section] = { services: [], projects: [], messages: [], socialMedia: [] };
+                else next[section] = index !== undefined ? [] : {};
+            }
+
+            if (index !== undefined && Array.isArray(next[section])) {
+                if (!next[section][index]) next[section][index] = {};
+                next[section][index][field] = value;
+            } else if (typeof next[section] === 'object' && next[section] !== null) {
+                next[section][field] = value;
+            } else {
+                next[section] = value;
+            }
+            return next;
+        });
+    };
+
+    const handleAddItem = (section: string, defaultItem: any) => {
+        if (!content) return;
+        setContent((prev: any) => {
+            const next = JSON.parse(JSON.stringify(prev));
+            if (!next[section]) next[section] = [];
+            next[section].push(defaultItem);
+            return next;
+        });
+    };
+
+    const handleDeleteItem = (section: string, index: number) => {
+        if (!content) return;
+        setContent((prev: any) => {
+            const next = JSON.parse(JSON.stringify(prev));
+            if (!next.archive) next.archive = { services: [], projects: [], messages: [], socialMedia: [] };
+            if (!next.archive[section]) next.archive[section] = [];
+
+            const item = next[section][index];
+            const archivedItem = { ...item, deletedAt: new Date().toISOString() };
+
+            next.archive[section].push(archivedItem);
+            next[section].splice(index, 1);
+            return next;
+        });
+    };
+
+    const handleRestoreItem = (section: string, index: number) => {
+        if (!content || !content.archive || !content.archive[section]) return;
+
+        setContent((prev: any) => {
+            const next = JSON.parse(JSON.stringify(prev));
+            const item = next.archive[section][index];
+            const { deletedAt, ...restoredItem } = item;
+
+            if (section === "messages") {
+                // Messages are separate from 'content.messages' in the current DB schema? 
+                // Actually site_content has a 'messages' key? Let's check consistency.
+                if (!next[section]) next[section] = [];
+                next[section].push(restoredItem);
+                // Also update local messages state if applicable
+                setMessages(prevMsgs => [...prevMsgs, restoredItem]);
+            } else {
+                if (!next[section]) next[section] = [];
+                next[section].push(restoredItem);
+            }
+
+            next.archive[section].splice(index, 1);
+
+            // Auto save after restore
+            saveToDb(next, "Item restored successfully.");
+            return next;
+        });
+    };
+
+    const handleEmptyTrash = async (section: string) => {
+        if (!content || !content.archive || !content.archive[section] || content.archive[section].length === 0) return;
+
+        if (confirm(`Are you sure you want to delete ALL items in ${section} trash? This cannot be undone.`)) {
+            const newContent = { ...content };
+            newContent.archive[section] = [];
+            setContent(newContent);
+
+            await saveToDb(newContent, `All ${section} trash emptied permanently.`);
+        }
+    };
+
+    const handlePermanentDelete = async (section: string, index: number) => {
+        if (!content || !content.archive || !content.archive[section]) return;
+        // Removed confirmation for single items to allow quick deletion 
+        // since items are already in "Trash" (Safety buffer already used)
+
+        const newContent = { ...content };
+        newContent.archive[section].splice(index, 1);
+        setContent(newContent);
+
+        // IMMEDIATE SAVE to ensure permanent deletion
+        await saveToDb(newContent, "Item permanently deleted.");
+    };
+
+    const handleDeleteMessage = (id: number, arrayIndex: number) => {
+        if (!content) return;
+
+        setContent((prev: any) => {
+            const next = JSON.parse(JSON.stringify(prev));
+            if (!next.archive) next.archive = { services: [], projects: [], messages: [], socialMedia: [] };
+            if (!next.archive.messages) next.archive.messages = [];
+
+            const msg = messages.find(m => m.id === id);
+            if (msg) {
+                const archivedMsg = { ...msg, deletedAt: new Date().toISOString() };
+                next.archive.messages.push(archivedMsg);
+                setMessages(prevMsgs => prevMsgs.filter(m => m.id !== id));
+            }
+            return next;
+        });
+    };
+
+    const removeProjectImage = (projectIndex: number, imageIndex: number) => {
+        if (!content) return;
+        const newContent = { ...content };
+        newContent.projects[projectIndex].images.splice(imageIndex, 1);
+
+        if (newContent.projects[projectIndex].images.length > 0) {
+            newContent.projects[projectIndex].image = newContent.projects[projectIndex].images[0];
+        } else {
+            newContent.projects[projectIndex].image = "";
+        }
+
+        setContent(newContent);
+    };
+
+    const saveToDb = async (dataToSave: any, successMessage: string = "Changes saved successfully!") => {
+        setIsSaving(true);
+        try {
+            const res = await fetch("/api/content", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(dataToSave),
+            });
+
+            if (!res.ok) {
+                const errorData = await res.json();
+                throw new Error(errorData.error || "Server error");
+            }
+
+            showNotification(successMessage);
+            return true;
+        } catch (error: any) {
+            showNotification(error.message || "Failed to save changes.", "error");
+            return false;
+        } finally {
+            setIsSaving(false);
+        }
+    }
+
+    const handleSave = async () => {
+        await saveToDb(content, "Changes saved successfully!");
+    };
+
+    if (loading) return <div className="flex h-screen items-center justify-center bg-[#050505]"><Loader2 className="animate-spin text-blue-500 h-10 w-10" /></div>;
+
+    if (!isAuthenticated) {
+        return (
+            <div className="flex min-h-screen items-center justify-center bg-[#020617] relative overflow-hidden font-sans">
+                {/* ... (Keep Login UI as is) ... */}
+                <div className="absolute top-0 left-0 w-full h-full overflow-hidden pointer-events-none">
+                    <div className="absolute top-[-20%] left-[20%] w-[600px] h-[600px] rounded-full bg-blue-600/20 blur-[120px] animate-pulse" />
+                    <div className="absolute bottom-[-10%] right-[10%] w-[500px] h-[500px] rounded-full bg-purple-600/10 blur-[100px]" />
+                </div>
+                <motion.div
+                    initial={{ opacity: 0, scale: 0.95, y: 20 }}
+                    animate={{ opacity: 1, scale: 1, y: 0 }}
+                    transition={{ duration: 0.5 }}
+                    className="w-full max-w-md bg-white/5 backdrop-blur-2xl border border-white/10 p-10 rounded-[32px] shadow-2xl relative z-10"
+                >
+                    {/* Simplified Login UI for View */}
+                    <div className="text-center mb-10">
+                        <div className="h-16 w-16 mx-auto bg-gradient-to-tr from-blue-500 to-purple-500 rounded-2xl flex items-center justify-center shadow-lg shadow-blue-500/20 mb-6">
+                            <Lock className="h-8 w-8 text-white" />
+                        </div>
+                        <h1 className="text-3xl font-bold text-white mb-2 tracking-tight">Admin Access</h1>
+                        <p className="text-gray-400 text-sm">Secure Dashboard Entry</p>
+                    </div>
+                    <form onSubmit={handleLogin} className="space-y-6">
+                        <div className="space-y-2">
+                            <label className="text-xs font-medium text-gray-500 uppercase tracking-widest pl-1">Password</label>
+                            <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" className="w-full px-5 py-4 rounded-xl bg-black/40 border border-white/10 text-white placeholder-gray-600 focus:outline-none focus:ring-2 focus:ring-blue-500/50 focus:border-blue-500/50 transition-all font-mono" />
+                        </div>
+                        {error && (<motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} className="p-3 rounded-lg bg-red-500/10 border border-red-500/20 text-red-400 text-sm text-center font-medium flex items-center justify-center gap-2"><Shield className="h-4 w-4" /> {error}</motion.div>)}
+                        <button type="submit" className="w-full py-4 rounded-xl bg-gradient-to-r from-blue-600 to-purple-600 text-white font-bold shadow-lg shadow-blue-600/20 hover:shadow-blue-600/40 hover:scale-[1.02] active:scale-[0.98] transition-all duration-200">Enter Dashboard</button>
+                    </form>
+                </motion.div>
+            </div>
+        );
+    }
+
+    return (
+        <div className="flex h-screen bg-[#020617] text-white overflow-hidden font-sans selection:bg-blue-500/30">
+            {/* Background Ambience */}
+            <div className="fixed inset-0 pointer-events-none z-0">
+                <div className="absolute top-[10%] left-[5%] w-[500px] h-[500px] rounded-full bg-blue-900/10 blur-[100px]" />
+                <div className="absolute bottom-[20%] right-[20%] w-[600px] h-[600px] rounded-full bg-purple-900/10 blur-[120px]" />
+            </div>
+
+            <AdminSidebar
+                activeTab={activeTab}
+                setActiveTab={setActiveTab}
+                onLogout={() => setIsAuthenticated(false)}
+                appName={content?.branding?.appName}
+                logo={content?.branding?.logo}
+                cloudStatus={cloudStatus}
+                messages={messages}
+            />
+
+            <AdminContentEditor
+                activeTab={activeTab}
+                isSaving={isSaving}
+                handleSave={handleSave}
+                cloudStatus={cloudStatus}
+            >
+                {/* HERO TAB */}
+                {activeTab === "hero" && (
+                    <SectionCard title="Hero Configuration" description="Customize your main landing area" icon={<LayoutDashboard />}>
+                        <InputGroup label="Headline Title" value={content.hero.title} onChange={(v) => handleChange("hero", "title", v)} />
+                        <InputGroup label="Subtitle / Role" value={content.hero.subtitle} onChange={(v) => handleChange("hero", "subtitle", v)} />
+                        <ImageUpload label="Hero Profile Image" value={content.hero.image} onChange={(v) => handleChange("hero", "image", v)} />
+                        <TextAreaGroup label="Brief Description" value={content.hero.description} onChange={(v) => handleChange("hero", "description", v)} />
+                    </SectionCard>
+                )}
+
+                {/* ABOUT TAB */}
+                {activeTab === "about" && (
+                    <div className="space-y-6">
+                        <div className="space-y-6">
+                            <div>
+                                <h3 className="text-xl font-bold text-white">About Profile</h3>
+                                <p className="text-sm text-gray-500 mt-1">Your personal summary and profile picture</p>
+                            </div>
+
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-8 bg-white/[0.01] p-8 rounded-[32px] border border-white/[0.03]">
+                                <div className="space-y-6">
+                                    <InputGroup label="Section Heading" value={content.about.title} onChange={(v) => handleChange("about", "title", v)} />
+                                    <TextAreaGroup label="Biography Content" value={content.about.content || content.about.description} rows={12} onChange={(v) => handleChange("about", "content", v)} />
+                                </div>
+                                <div className="space-y-6">
+                                    <ImageUpload
+                                        label="Profile Image (PNG Only)"
+                                        value={content.about.image}
+                                        onChange={(v) => handleChange("about", "image", v)}
+                                        allowedTypes={['image/png']}
+                                        errorMessage="Invalid file format. Please use PNG only."
+                                    />
+                                    <div className="p-5 rounded-2xl bg-blue-500/[0.03] border border-blue-500/10">
+                                        <h4 className="text-[10px] font-black text-blue-400 uppercase tracking-[0.2em] mb-3">Guidelines</h4>
+                                        <ul className="text-xs text-gray-500 space-y-2 leading-relaxed list-disc pl-4">
+                                            <li>Use a <strong>transparent PNG</strong> for best results.</li>
+                                            <li>The image will be framed by the curved white shape on your site.</li>
+                                            <li>Ensure you click the <strong>Save Profile Changes</strong> button below.</li>
+                                        </ul>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+
+                        <div className="flex justify-end pt-4">
+                            <button
+                                onClick={handleSave}
+                                disabled={isSaving}
+                                className="flex items-center gap-2 bg-gradient-to-r from-blue-600 to-indigo-600 text-white px-10 py-3.5 rounded-2xl font-bold shadow-xl shadow-blue-900/20 hover:scale-[1.02] active:scale-[0.98] transition-all disabled:opacity-50"
+                            >
+                                {isSaving ? <Loader2 className="h-5 w-5 animate-spin" /> : <Save className="h-5 w-5" />}
+                                Save Profile Changes
+                            </button>
+                        </div>
+                    </div>
+                )}
+
+                {/* SERVICES TAB */}
+                {activeTab === "services" && (
+                    <div className="space-y-6">
+                        <div className="flex justify-between items-center bg-white/5 p-4 rounded-2xl border border-white/5">
+                            <h3 className="text-lg font-semibold text-white pl-2">Active Services</h3>
+                            <button
+                                onClick={() => handleAddItem("services", { title: "New Service", description: "Describes the service", icon: "Code" })}
+                                className="flex items-center gap-2 bg-blue-600/20 hover:bg-blue-600 text-blue-400 hover:text-white px-4 py-2 rounded-lg font-medium transition-all text-sm border border-blue-600/20"
+                            >
+                                <Plus className="h-4 w-4" /> Add Service
+                            </button>
+                        </div>
+                        <div className="flex flex-col space-y-3">
+                            {content.services.map((service: any, index: number) => (
+                                <div
+                                    key={index}
+                                    onClick={() => setExpandedId(`service-${index}`)}
+                                    className="group cursor-pointer w-full bg-white/[0.03] hover:bg-white/[0.08] border border-white/5 hover:border-blue-500/30 rounded-xl p-4 flex items-center justify-between transition-all duration-200"
+                                >
+                                    <div className="flex items-center gap-4">
+                                        <div className="p-2.5 rounded-lg bg-white/5 group-hover:bg-blue-500/20 text-blue-400 transition-colors">
+                                            {/* We rely on text parsing for icons, or simple fallback */}
+                                            <div className="text-xs font-mono">{service.icon}</div>
+                                        </div>
+                                        <div>
+                                            <h4 className="text-sm font-bold text-white group-hover:text-blue-400 transition-colors">{service.title}</h4>
+                                            <p className="text-xs text-gray-500 font-medium tracking-wide">Service Item</p>
+                                        </div>
+                                    </div>
+                                    <ChevronRight className="h-5 w-5 text-gray-600 group-hover:text-white group-hover:translate-x-1 transition-all" />
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+                )}
+
+                {/* PROJECTS TAB */}
+                {activeTab === "projects" && (
+                    <div className="space-y-6">
+                        <div className="flex justify-between items-center bg-white/5 p-4 rounded-2xl border border-white/5">
+                            <h3 className="text-lg font-semibold text-white pl-2">Portfolio Projects</h3>
+                            <button
+                                onClick={() => handleAddItem("projects", { title: "New Project", description: "Project Description", images: [], image: "", tags: [], link: "#" })}
+                                className="flex items-center gap-2 bg-green-600/20 hover:bg-green-600 text-green-400 hover:text-white px-4 py-2 rounded-lg font-medium transition-all text-sm border border-green-600/20"
+                            >
+                                <Plus className="h-4 w-4" /> Add Project
+                            </button>
+                        </div>
+                        <div className="flex flex-col space-y-3">
+                            {content.projects?.map((project: any, index: number) => (
+                                <div
+                                    key={index}
+                                    onClick={() => setExpandedId(`project-${index}`)}
+                                    className="group cursor-pointer w-full bg-white/[0.03] hover:bg-white/[0.08] border border-white/5 hover:border-green-500/30 rounded-xl p-3 flex items-center justify-between transition-all duration-200"
+                                >
+                                    <div className="flex items-center gap-4">
+                                        <div className="h-12 w-16 relative rounded-lg bg-black/40 overflow-hidden border border-white/10 shrink-0">
+                                            {project.images?.[0] || project.image ? (
+                                                <Image
+                                                    src={project.images?.[0] || project.image}
+                                                    alt=""
+                                                    fill
+                                                    className="object-cover opacity-80 group-hover:opacity-100 transition-opacity"
+                                                    unoptimized
+                                                />
+                                            ) : (
+                                                <div className="h-full w-full flex items-center justify-center text-green-400/50">
+                                                    <FolderOpen className="h-5 w-5" />
+                                                </div>
+                                            )}
+                                        </div>
+                                        <div>
+                                            <h4 className="text-sm font-bold text-white group-hover:text-green-400 transition-colors">{project.title}</h4>
+                                            <p className="text-xs text-gray-500 font-medium tracking-wide">Project Case Study</p>
+                                        </div>
+                                    </div>
+                                    <ChevronRight className="h-5 w-5 text-gray-600 group-hover:text-white group-hover:translate-x-1 transition-all" />
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+                )}
+
+                {/* SOCIAL TAB */}
+                {activeTab === "social" && (
+                    <div className="space-y-6">
+                        <div className="flex justify-between items-center bg-white/5 p-4 rounded-2xl border border-white/5">
+                            <h3 className="text-lg font-semibold text-white pl-2">Social Profiles</h3>
+                            <button
+                                onClick={() => handleAddItem("socialMedia", { platform: "New Platform", url: "https://", icon: "Link" })}
+                                className="flex items-center gap-2 bg-purple-600/20 hover:bg-purple-600 text-purple-400 hover:text-white px-4 py-2 rounded-lg font-medium transition-all text-sm border border-purple-600/20"
+                            >
+                                <Plus className="h-4 w-4" /> Add Link
+                            </button>
+                        </div>
+                        <div className="flex flex-col space-y-3">
+                            {content.socialMedia?.map((social: any, index: number) => (
+                                <div
+                                    key={index}
+                                    onClick={() => setExpandedId(`social-${index}`)}
+                                    className="group cursor-pointer w-full bg-white/[0.03] hover:bg-white/[0.08] border border-white/5 hover:border-purple-500/30 rounded-xl p-4 flex items-center justify-between transition-all duration-200"
+                                >
+                                    <div className="flex items-center gap-4">
+                                        <div className="p-2.5 rounded-lg bg-white/5 group-hover:bg-purple-500/20 text-purple-400 transition-colors">
+                                            <Share2 className="h-5 w-5" />
+                                        </div>
+                                        <div>
+                                            <h4 className="text-sm font-bold text-white group-hover:text-purple-400 transition-colors">{social.platform}</h4>
+                                            <p className="text-xs text-gray-500 truncate max-w-[200px]">{social.url}</p>
+                                        </div>
+                                    </div>
+                                    <ChevronRight className="h-5 w-5 text-gray-600 group-hover:text-white group-hover:translate-x-1 transition-all" />
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+                )}
+
+                {/* CONTACT TAB */}
+                {activeTab === "contact" && (
+                    <SectionCard title="Contact Information" description="How people can reach you">
+                        <button onClick={() => setExpandedId("contact-config")} className="w-full flex items-center justify-center p-8 border border-dashed border-white/10 rounded-xl hover:bg-white/5 transition-colors gap-2 text-gray-400 hover:text-white">
+                            <Edit2 className="h-5 w-5" /> Edit Contact Details
+                        </button>
+                    </SectionCard>
+                )}
+
+                {/* MESSAGES TAB */}
+                {activeTab === "messages" && (
+                    <div className="space-y-4">
+                        {messages.length === 0 ? (
+                            <div className="flex flex-col items-center justify-center py-20 bg-white/5 rounded-[32px] border border-white/5">
+                                <MessageSquare className="h-16 w-16 text-white/10 mb-4" />
+                                <p className="text-gray-500">No incoming messages yet.</p>
+                            </div>
+                        ) : (
+                            <div className="grid grid-cols-1 gap-4">
+                                {messages.slice().reverse().map((msg: any, i) => (
+                                    <div key={i} onClick={() => setExpandedId(`msg-${i}`)} className="group cursor-pointer bg-white/5 hover:bg-white/[0.07] p-6 rounded-2xl border border-white/5 hover:border-blue-500/30 transition-all duration-300 shadow-md hover:shadow-xl hover:shadow-blue-900/10">
+                                        <div className="flex justify-between items-start mb-4">
+                                            <div className="flex items-center gap-3">
+                                                <div className="h-10 w-10 rounded-full bg-gradient-to-br from-blue-500 to-purple-600 flex items-center justify-center text-white font-bold text-sm">
+                                                    {msg.name.charAt(0).toUpperCase()}
+                                                </div>
+                                                <div>
+                                                    <h3 className="font-bold text-lg text-white group-hover:text-blue-400 transition-colors">{msg.name}</h3>
+                                                    <p className="text-sm text-gray-400">{msg.email}</p>
+                                                </div>
+                                            </div>
+                                            <span className="text-xs font-mono text-gray-500 bg-black/40 px-3 py-1.5 rounded-full border border-white/5">
+                                                {new Date(msg.date).toLocaleDateString()}
+                                            </span>
+                                        </div>
+                                        <div className="relative">
+                                            <div className="absolute left-0 top-0 bottom-0 w-1 bg-white/10 rounded-full group-hover:bg-blue-500/50 transition-colors" />
+                                            <p className="text-gray-300 pl-4 text-sm leading-relaxed whitespace-pre-wrap font-light line-clamp-2">
+                                                {msg.message}
+                                            </p>
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                    </div>
+                )}
+
+
+                {/* PROFILE TAB */}
+                {activeTab === "profile" && (
+                    <div className="grid grid-cols-1 gap-6">
+                        <CompactCard
+                            title="Branding & Identity"
+                            subtitle="Logo & App Name"
+                            icon={<Sparkles className="h-6 w-6 text-yellow-500" />}
+                            onClick={() => setExpandedId("branding")}
+                        />
+                        <CompactCard
+                            title="Security"
+                            subtitle="Password & Access"
+                            icon={<Shield className="h-6 w-6 text-red-500" />}
+                            onClick={() => setExpandedId("security")}
+                        />
+                    </div>
+                )}
+
+                {/* ARCHIVE TAB */}
+                {activeTab === "archive" && (
+                    <div className="space-y-8">
+                        <div className="flex justify-between items-center bg-white/5 p-6 rounded-2xl border border-white/5">
+                            <div>
+                                <h3 className="text-2xl font-bold text-white mb-2">Trash & Archive</h3>
+                                <p className="text-gray-400 text-sm">Manage deleted items. Restore them or delete them permanently.</p>
+                            </div>
+                            <div className="flex gap-4">
+                                <button
+                                    onClick={() => {
+                                        if (confirm("Are you sure you want to EMPTY ALL TRASH? This will permanently delete every item in the archive.")) {
+                                            const newContent = { ...content };
+                                            newContent.archive = { services: [], projects: [], messages: [], socialMedia: [] };
+                                            setContent(newContent);
+                                            saveToDb(newContent, "All trash emptied permanently.");
+                                        }
+                                    }}
+                                    className="px-4 py-2 bg-red-600 hover:bg-red-700 text-white font-bold rounded-xl flex items-center gap-2 transition-all shadow-lg hover:shadow-red-900/20"
+                                >
+                                    <Trash2 className="h-4 w-4" /> Empty All Trash
+                                </button>
+                            </div>
+                        </div>
+                        {/* Services Trash */}
+                        <div className="bg-white/5 border border-white/5 rounded-2xl p-6">
+                            <div className="flex justify-between items-center mb-4">
+                                <h3 className="text-xl font-bold text-white flex items-center gap-2"><Briefcase className="h-5 w-5 text-blue-400" /> Deleted Services</h3>
+                                {content.archive?.services?.length > 0 && (
+                                    <button onClick={() => handleEmptyTrash("services")} className="text-xs text-red-400 hover:text-red-300 flex items-center gap-1 bg-red-500/10 hover:bg-red-500/20 px-3 py-1.5 rounded-lg transition-colors">
+                                        <Trash2 className="h-3 w-3" /> Empty Trash
+                                    </button>
+                                )}
+                            </div>
+                            {content.archive?.services?.length > 0 ? (
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                    {content.archive.services.map((item: any, i: number) => (
+                                        <div key={i} className="bg-black/40 p-4 rounded-xl border border-white/10 flex justify-between items-center group">
+                                            <div>
+                                                <p className="font-bold text-white">{item.title}</p>
+                                                <p className="text-xs text-gray-500">{new Date(item.deletedAt).toLocaleDateString()}</p>
+                                            </div>
+                                            <div className="flex gap-2">
+                                                <button onClick={() => handleRestoreItem("services", i)} className="p-2 bg-green-500/20 text-green-400 rounded-lg hover:bg-green-500 hover:text-white" title="Restore"><RotateCcw className="h-4 w-4" /></button>
+                                                <button onClick={() => handlePermanentDelete("services", i)} className="p-2 bg-red-500/20 text-red-400 rounded-lg hover:bg-red-500 hover:text-white" title="Delete Forever"><Trash2 className="h-4 w-4" /></button>
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+                            ) : <p className="text-gray-500 text-sm italic">Trash is empty.</p>}
+                        </div>
+
+                        {/* Projects Trash */}
+                        <div className="bg-white/5 border border-white/5 rounded-2xl p-6">
+                            <div className="flex justify-between items-center mb-4">
+                                <h3 className="text-xl font-bold text-white flex items-center gap-2"><FolderOpen className="h-5 w-5 text-green-400" /> Deleted Projects</h3>
+                                {content.archive?.projects?.length > 0 && (
+                                    <button onClick={() => handleEmptyTrash("projects")} className="text-xs text-red-400 hover:text-red-300 flex items-center gap-1 bg-red-500/10 hover:bg-red-500/20 px-3 py-1.5 rounded-lg transition-colors">
+                                        <Trash2 className="h-3 w-3" /> Empty Trash
+                                    </button>
+                                )}
+                            </div>
+                            {content.archive?.projects?.length > 0 ? (
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                    {content.archive.projects.map((item: any, i: number) => (
+                                        <div key={i} className="bg-black/40 p-4 rounded-xl border border-white/10 flex justify-between items-center group">
+                                            <div>
+                                                <p className="font-bold text-white">{item.title}</p>
+                                                <p className="text-xs text-gray-500">{new Date(item.deletedAt).toLocaleDateString()}</p>
+                                            </div>
+                                            <div className="flex gap-2">
+                                                <button onClick={() => handleRestoreItem("projects", i)} className="p-2 bg-green-500/20 text-green-400 rounded-lg hover:bg-green-500 hover:text-white" title="Restore"><RotateCcw className="h-4 w-4" /></button>
+                                                <button onClick={() => handlePermanentDelete("projects", i)} className="p-2 bg-red-500/20 text-red-400 rounded-lg hover:bg-red-500 hover:text-white" title="Delete Forever"><Trash2 className="h-4 w-4" /></button>
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+                            ) : <p className="text-gray-500 text-sm italic">Trash is empty.</p>}
+                        </div>
+
+                        {/* Social Trash */}
+                        <div className="bg-white/5 border border-white/5 rounded-2xl p-6">
+                            <div className="flex justify-between items-center mb-4">
+                                <h3 className="text-xl font-bold text-white flex items-center gap-2"><Share2 className="h-5 w-5 text-purple-400" /> Deleted Social Links</h3>
+                                {content.archive?.socialMedia?.length > 0 && (
+                                    <button onClick={() => handleEmptyTrash("socialMedia")} className="text-xs text-red-400 hover:text-red-300 flex items-center gap-1 bg-red-500/10 hover:bg-red-500/20 px-3 py-1.5 rounded-lg transition-colors">
+                                        <Trash2 className="h-3 w-3" /> Empty Trash
+                                    </button>
+                                )}
+                            </div>
+                            {content.archive?.socialMedia?.length > 0 ? (
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                    {content.archive.socialMedia.map((item: any, i: number) => (
+                                        <div key={i} className="bg-black/40 p-4 rounded-xl border border-white/10 flex justify-between items-center group">
+                                            <div>
+                                                <p className="font-bold text-white">{item.platform}</p>
+                                                <p className="text-xs text-gray-500">{new Date(item.deletedAt).toLocaleDateString()}</p>
+                                            </div>
+                                            <div className="flex gap-2">
+                                                <button onClick={() => handleRestoreItem("socialMedia", i)} className="p-2 bg-green-500/20 text-green-400 rounded-lg hover:bg-green-500 hover:text-white" title="Restore"><RotateCcw className="h-4 w-4" /></button>
+                                                <button onClick={() => handlePermanentDelete("socialMedia", i)} className="p-2 bg-red-500/20 text-red-400 rounded-lg hover:bg-red-500 hover:text-white" title="Delete Forever"><Trash2 className="h-4 w-4" /></button>
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+                            ) : <p className="text-gray-500 text-sm italic">Trash is empty.</p>}
+                        </div>
+
+                        {/* Messages Trash */}
+                        <div className="bg-white/5 border border-white/5 rounded-2xl p-6">
+                            <div className="flex justify-between items-center mb-4">
+                                <h3 className="text-xl font-bold text-white flex items-center gap-2"><MessageSquare className="h-5 w-5 text-yellow-400" /> Deleted Messages</h3>
+                                {content.archive?.messages?.length > 0 && (
+                                    <button onClick={() => handleEmptyTrash("messages")} className="text-xs text-red-400 hover:text-red-300 flex items-center gap-1 bg-red-500/10 hover:bg-red-500/20 px-3 py-1.5 rounded-lg transition-colors">
+                                        <Trash2 className="h-3 w-3" /> Empty Trash
+                                    </button>
+                                )}
+                            </div>
+                            {content.archive?.messages?.length > 0 ? (
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                    {content.archive.messages.map((item: any, i: number) => (
+                                        <div key={i} className="bg-black/40 p-4 rounded-xl border border-white/10 flex justify-between items-center group">
+                                            <div>
+                                                <p className="font-bold text-white">{item.name}</p>
+                                                <p className="text-xs text-gray-500">{item.email} • {new Date(item.deletedAt).toLocaleDateString()}</p>
+                                            </div>
+                                            <div className="flex gap-2">
+                                                <button onClick={() => handlePermanentDelete("messages", i)} className="p-2 bg-red-500/20 text-red-400 rounded-lg hover:bg-red-500 hover:text-white" title="Delete Forever"><Trash2 className="h-4 w-4" /></button>
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+                            ) : <p className="text-gray-500 text-sm italic">Trash is empty.</p>}
+                        </div>
+                    </div>
+                )}
+            </AdminContentEditor>
+
+            {/* EXPANDED OVERLAY - For Editing Details */}
+            <AnimatePresence>
+                {expandedId && (
+                    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+                        <motion.div
+                            layoutId={expandedId}
+                            initial={{ opacity: 0, scale: 0.9 }}
+                            animate={{ opacity: 1, scale: 1 }}
+                            exit={{ opacity: 0, scale: 0.9 }}
+                            className="w-full max-w-2xl bg-[#0F1629] border border-white/10 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
+                        >
+                            {/* Overlay Header */}
+                            <div className="flex justify-between items-center p-6 border-b border-white/5 bg-white/5">
+                                <h3 className="text-xl font-bold text-white">Edit Content</h3>
+                                <button onClick={() => setExpandedId(null)} className="p-2 hover:bg-white/10 rounded-full transition-colors">
+                                    <X className="h-5 w-5 text-gray-400 hover:text-white" />
+                                </button>
+                            </div>
+
+                            {/* Overlay Content Scrollable */}
+                            <div className="p-6 overflow-y-auto custom-scrollbar space-y-6">
+
+                                {/* SERVICE EDIT */}
+                                {expandedId.startsWith("service-") && content && (() => {
+                                    const index = parseInt(expandedId.split("-")[1]);
+                                    const service = content.services[index];
+                                    return service ? (
+                                        <>
+                                            <div className="flex justify-end">
+                                                <button onClick={() => { handleDeleteItem("services", index); setExpandedId(null); }} className="text-red-400 text-sm hover:underline">Delete Service</button>
+                                            </div>
+                                            <InputGroup label="Service Name" value={service.title} onChange={(v) => handleChange("services", "title", v, index)} />
+                                            <InputGroup label="Icon (Lucide Name)" value={service.icon} onChange={(v) => handleChange("services", "icon", v, index)} />
+                                            <TextAreaGroup label="Description" value={service.description} onChange={(v) => handleChange("services", "description", v, index)} />
+                                        </>
+                                    ) : null;
+                                })()}
+
+                                {/* PROJECT EDIT */}
+                                {expandedId.startsWith("project-") && content && (() => {
+                                    const index = parseInt(expandedId.split("-")[1]);
+                                    const project = content.projects[index];
+                                    return project ? (
+                                        <>
+                                            <div className="flex justify-end">
+                                                <button onClick={() => { handleDeleteItem("projects", index); setExpandedId(null); }} className="text-red-400 text-sm hover:underline">Delete Project</button>
+                                            </div>
+                                            <InputGroup label="Project Title" value={project.title} onChange={(v) => handleChange("projects", "title", v, index)} />
+                                            <TextAreaGroup label="Description" value={project.description} onChange={(v) => handleChange("projects", "description", v, index)} />
+                                            <InputGroup label="Project Link (URL)" value={project.link} onChange={(v) => handleChange("projects", "link", v, index)} />
+                                            <TagInput
+                                                label="Technologies Used"
+                                                value={project.tags || []}
+                                                onChange={(v) => handleChange("projects", "tags", v, index)}
+                                                placeholder="Type tool (e.g. React Native) and press Enter"
+                                            />
+
+                                            <div className="mt-8 space-y-8">
+                                                <div className="pt-8 border-t border-white/5">
+                                                    <h4 className="text-sm font-bold text-white mb-4">Main Project Image (Cover)</h4>
+                                                    <ImageUpload
+                                                        label="Change Project Cover"
+                                                        value={project.image || (project.images && project.images[0]) || ""}
+                                                        onChange={(v) => {
+                                                            setContent((prev: any) => {
+                                                                const next = JSON.parse(JSON.stringify(prev));
+                                                                next.projects[index].image = v;
+                                                                // Sync with gallery
+                                                                if (!next.projects[index].images) next.projects[index].images = [];
+                                                                if (!next.projects[index].images.includes(v)) {
+                                                                    next.projects[index].images.unshift(v);
+                                                                }
+                                                                return next;
+                                                            });
+                                                        }}
+                                                    />
+                                                </div>
+
+                                                <div className="pt-8 border-t border-white/5">
+                                                    <div className="flex justify-between items-center mb-6">
+                                                        <label className="text-xs font-semibold text-gray-400 uppercase tracking-wider flex items-center gap-2">
+                                                            <ImageIcon className="h-4 w-4" />
+                                                            Project Gallery (Additional Images)
+                                                        </label>
+                                                        <div className="relative">
+                                                            <input
+                                                                type="file"
+                                                                id={`upload-project-modal-${index}`}
+                                                                accept="image/*"
+                                                                multiple
+                                                                className="hidden"
+                                                                onChange={async (e) => {
+                                                                    const files = e.target.files;
+                                                                    if (!files || files.length === 0) return;
+
+                                                                    for (let i = 0; i < files.length; i++) {
+                                                                        const file = files[i];
+                                                                        const formData = new FormData();
+                                                                        formData.append("file", file);
+
+                                                                        try {
+                                                                            const res = await fetch("/api/upload", { method: "POST", body: formData });
+                                                                            const data = await res.json();
+                                                                            if (!res.ok) throw new Error(data.error || "Upload failed");
+                                                                            if (data.url) {
+                                                                                setContent((prev: any) => {
+                                                                                    const next = JSON.parse(JSON.stringify(prev));
+                                                                                    if (!next.projects[index].images) next.projects[index].images = [];
+                                                                                    next.projects[index].images.push(data.url);
+
+                                                                                    if (!next.projects[index].image) {
+                                                                                        next.projects[index].image = data.url;
+                                                                                    }
+                                                                                    return next;
+                                                                                });
+                                                                            }
+                                                                        } catch (err: any) {
+                                                                            console.error("Failed to upload image", file.name, err);
+                                                                            alert(`Error uploading ${file.name}: ${err.message}`);
+                                                                        }
+                                                                    }
+                                                                    e.target.value = "";
+                                                                }}
+                                                            />
+                                                            <label
+                                                                htmlFor={`upload-project-modal-${index}`}
+                                                                className="cursor-pointer flex items-center gap-2 bg-blue-600/20 hover:bg-blue-600 text-blue-400 hover:text-white px-3 py-1.5 rounded-lg transition-all text-xs border border-blue-600/20"
+                                                            >
+                                                                <Plus className="h-3 w-3" /> Add More to Gallery
+                                                            </label>
+                                                        </div>
+                                                    </div>
+
+                                                    <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
+                                                        {project.images?.map((img: string, imgIndex: number) => (
+                                                            <div key={imgIndex} className="group/img relative aspect-square rounded-xl overflow-hidden border border-white/10 bg-black/40">
+                                                                <Image
+                                                                    src={img}
+                                                                    alt={`Project ${index} img ${imgIndex}`}
+                                                                    fill
+                                                                    className="object-cover"
+                                                                    unoptimized
+                                                                />
+                                                                <div className="absolute inset-0 bg-black/60 opacity-0 group-hover/img:opacity-100 transition-opacity flex items-center justify-center">
+                                                                    <button
+                                                                        onClick={() => removeProjectImage(index, imgIndex)}
+                                                                        className="bg-red-500/80 hover:bg-red-500 text-white p-2 rounded-lg transition-colors scale-90 hover:scale-100"
+                                                                    >
+                                                                        <Trash2 className="h-4 w-4" />
+                                                                    </button>
+                                                                </div>
+                                                            </div>
+                                                        ))}
+                                                        {(!project.images || project.images.length === 0) && (
+                                                            <div className="col-span-full py-8 text-center text-gray-500 text-sm border border-dashed border-white/10 rounded-xl">
+                                                                No gallery images added. Upload to display more.
+                                                            </div>
+                                                        )}
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        </>
+                                    ) : null;
+                                })()}
+
+                                {/* CONTACT EDIT */}
+                                {expandedId === "contact-config" && (
+                                    <>
+                                        <InputGroup label="Header Title" value={content.contact.title} onChange={(v) => handleChange("contact", "title", v)} />
+                                        <InputGroup label="Email Address" value={content.contact.email} onChange={(v) => handleChange("contact", "email", v)} />
+                                        <InputGroup label="Phone Number" value={content.contact.phone} onChange={(v) => handleChange("contact", "phone", v)} />
+                                        <TextAreaGroup label="Section Text" value={content.contact.description} onChange={(v) => handleChange("contact", "description", v)} />
+                                        <InputGroup label="CTA Button Text" value={content.contact.cta} onChange={(v) => handleChange("contact", "cta", v)} />
+                                    </>
+                                )}
+
+                                {/* MESSAGE VIEW (Modal) */}
+                                {expandedId.startsWith("msg-") && (() => {
+                                    const idx = parseInt(expandedId.split("-")[1]);
+                                    const msg = messages.slice().reverse()[idx];
+                                    return msg ? (
+                                        <div className="flex flex-col h-full">
+                                            <div className="flex items-start justify-between mb-6 pb-6 border-b border-white/5">
+                                                <div className="flex items-center gap-4">
+                                                    <div className="h-12 w-12 rounded-full bg-gradient-to-br from-blue-500 to-purple-600 flex items-center justify-center text-white font-bold text-lg shadow-lg shadow-blue-500/20">
+                                                        {msg.name.charAt(0).toUpperCase()}
+                                                    </div>
+                                                    <div>
+                                                        <h4 className="text-white font-bold text-lg">{msg.name}</h4>
+                                                        <a href={`mailto:${msg.email}`} className="text-blue-400 hover:underline text-sm font-medium">{msg.email}</a>
+                                                    </div>
+                                                </div>
+                                                <div className="text-right">
+                                                    <p className="text-xs text-gray-500 font-medium uppercase tracking-wider mb-1">Received</p>
+                                                    <p className="text-gray-300 text-sm">{new Date(msg.date).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}</p>
+                                                </div>
+                                            </div>
+                                            <div className="flex-1 overflow-y-auto custom-scrollbar p-2 -ml-2">
+                                                <div className="bg-white/[0.02] rounded-xl p-6 border border-white/5 min-h-[200px]">
+                                                    <p className="text-gray-300 leading-relaxed whitespace-pre-wrap text-base font-light">{msg.message}</p>
+                                                </div>
+                                            </div>
+                                            <div className="mt-6 pt-6 border-t border-white/5 flex justify-between gap-3">
+                                                <button
+                                                    onClick={() => handleDeleteMessage(msg.id, idx)}
+                                                    className="flex items-center gap-2 text-red-400 hover:text-red-300 hover:bg-red-500/10 px-4 py-2.5 rounded-xl font-medium transition-all"
+                                                >
+                                                    <Trash2 className="h-4 w-4" /> Move to Trash
+                                                </button>
+                                                <button
+                                                    onClick={() => window.open(`mailto:${msg.email}?subject=Re: Inquiry from MoTechPro&body=Hi ${msg.name},\n\nThank you for reaching out...`)}
+                                                    className="flex items-center gap-2 bg-white text-black hover:bg-gray-200 px-5 py-2.5 rounded-xl font-bold transition-all shadow-lg hover:shadow-xl active:scale-95"
+                                                >
+                                                    <Share2 className="h-4 w-4 rotate-180" /> Reply via Email
+                                                </button>
+                                            </div>
+                                        </div>
+                                    ) : null;
+                                })()}
+
+
+                                {/* SOCIAL EDIT */}
+                                {expandedId.startsWith("social-") && content && (() => {
+                                    const index = parseInt(expandedId.split("-")[1]);
+                                    const social = content.socialMedia[index];
+                                    return social ? (
+                                        <>
+                                            <div className="flex justify-end">
+                                                <button onClick={() => { handleDeleteItem("socialMedia", index); setExpandedId(null); }} className="text-red-400 text-sm hover:underline">Delete Link</button>
+                                            </div>
+                                            <InputGroup label="Platform Name" value={social.platform} onChange={(v) => handleChange("socialMedia", "platform", v, index)} />
+                                            <InputGroup label="Icon (Github, Linkedin, Twitter...)" value={social.icon} onChange={(v) => handleChange("socialMedia", "icon", v, index)} />
+                                            <InputGroup label="URL" value={social.url} onChange={(v) => handleChange("socialMedia", "url", v, index)} />
+                                        </>
+                                    ) : null;
+                                })()}
+
+                                {/* BRANDING EDIT */}
+                                {expandedId === "branding" && (
+                                    <>
+                                        <InputGroup label="Application Name" value={content.branding?.appName || ""} onChange={(v) => handleChange("branding", "appName", v)} />
+                                        <ImageUpload
+                                            label="Logo Image"
+                                            value={content.branding?.logo || ""}
+                                            onChange={(v) => handleChange("branding", "logo", v)}
+                                            allowedTypes={['image/png', 'image/jpeg', 'image/webp']}
+                                            errorMessage="Error: Invalid file format. Please use PNG, JPG or WebP."
+                                        />
+                                    </>
+                                )}
+
+                                {/* SECURITY EDIT */}
+                                {expandedId === "security" && (
+                                    <>
+                                        <InputGroup label="New Admin Password" value={content.settings?.adminPassword || ""} onChange={(v) => handleChange("settings", "adminPassword", v)} />
+                                    </>
+                                )}
+                            </div>
+
+                            {/* Footer Actions */}
+                            {activeTab !== "messages" && (
+                                <div className="p-6 border-t border-white/5 bg-black/10 flex justify-end gap-3">
+                                    <button onClick={() => setExpandedId(null)} className="px-4 py-2 rounded-lg text-gray-400 hover:text-white transition-colors text-sm">Cancel</button>
+                                    <button onClick={() => { handleSave(); setExpandedId(null); }} className="px-8 py-2.5 rounded-xl bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 hover:from-blue-500 hover:to-purple-500 text-white font-bold text-sm shadow-[0_0_20px_rgba(79,70,229,0.3)] hover:shadow-[0_0_30px_rgba(79,70,229,0.6)] hover:scale-[1.03] active:scale-[0.98] transition-all duration-300 flex items-center gap-2 border border-white/20">
+                                        <Save className="h-4 w-4" /> Save & Close
+                                    </button>
+                                </div>
+                            )}
+                        </motion.div>
+                    </div>
+                )}
+            </AnimatePresence>
+            {/* NOTIFICATION TOAST */}
+            <AnimatePresence>
+                {notification && (
+                    <motion.div
+                        initial={{ opacity: 0, y: 50, scale: 0.9 }}
+                        animate={{ opacity: 1, y: 0, scale: 1 }}
+                        exit={{ opacity: 0, y: 20, scale: 0.9 }}
+                        className="fixed bottom-6 right-6 z-[200] flex items-center gap-4 p-4 rounded-2xl bg-white shadow-2xl border border-gray-100 max-w-sm"
+                    >
+                        <div className={`p-2 rounded-full ${notification.type === 'success' ? 'bg-green-100 text-green-600' : 'bg-red-100 text-red-600'}`}>
+                            {notification.type === 'success' ? <Sparkles className="h-5 w-5" /> : <Shield className="h-5 w-5" />}
+                        </div>
+                        <div>
+                            <h4 className={`text-sm font-bold ${notification.type === 'success' ? 'text-green-900' : 'text-red-900'}`}>
+                                {notification.type === 'success' ? 'Success' : 'Error'}
+                            </h4>
+                            <p className="text-xs text-gray-500 font-medium">{notification.message}</p>
+                        </div>
+                        <button onClick={() => setNotification(null)} className="p-1 hover:bg-gray-100 rounded-full transition-colors text-gray-400">
+                            <X className="h-4 w-4" />
+                        </button>
+                    </motion.div>
+                )}
+            </AnimatePresence>
+        </div>
+    );
+}

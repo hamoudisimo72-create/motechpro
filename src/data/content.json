@@ -1,0 +1,190 @@
+{
+  "hero": {
+    "title": "Welcome to the digital world of Mohammed Hamoudi",
+    "subtitle": "Where creativity meets technology, and ideas transform into fully realized digital experiences.",
+    "description": "I’m a professional developer and designer, dedicated to creating unique digital solutions that blend performance, security, and elegance."
+  },
+  "about": {
+    "title": "About Me",
+    "content": "My goal is to deliver innovative solutions that help you shine in the online world — whether you’re a business owner, a startup, or an individual with a vision ready to come to life. On this website, you’ll find a perfect blend of visual creativity and technical expertise.",
+    "image": "/uploads/profile-about-newest.png"
+  },
+  "services": [
+    {
+      "title": "Web & App Development",
+      "description": "Using the latest technologies and modern designs.",
+      "icon": "Code"
+    },
+    {
+      "title": "Network Maintenance",
+      "description": "To ensure stability, speed, and high efficiency.",
+      "icon": "Wifi"
+    },
+    {
+      "title": "Cybersecurity",
+      "description": "To protect your projects from any digital threats.",
+      "icon": "ShieldCheck"
+    },
+    {
+      "title": "Graphic Design",
+      "description": "Building a powerful and memorable visual identity for your brand.",
+      "icon": "Palette"
+    }
+  ],
+  "projects": [
+    {
+      "title": "Modern E-Commerce",
+      "description": "A fully functional e-commerce platform built with Next.js and Stripe.",
+      "images": [
+        "/uploads/1766137228500_9_inspiring_website_login_form_pages.gif"
+      ],
+      "tags": [
+        "React",
+        "Node.js",
+        "MongoDB"
+      ],
+      "link": "https://example.com"
+    },
+    {
+      "title": "Smart Home Dashboard",
+      "description": "IoT control panel for managing smart home devices with real-time data visualization.",
+      "images": [],
+      "tags": [
+        "IoT",
+        "React",
+        "WebSocket",
+        "Tailwind"
+      ],
+      "link": "#"
+    },
+    {
+      "title": "Finance Tracker App",
+      "description": "Personal finance management tool with expense categorization and budget planning.",
+      "images": [],
+      "tags": [
+        "Next.js",
+        "Chart.js",
+        "Firebase"
+      ],
+      "link": "#"
+    },
+    {
+      "title": "Travel Blog Platform",
+      "description": "Community-driven travel storytelling platform with interactive maps.",
+      "images": [],
+      "tags": [
+        "Vue.js",
+        "Mapbox",
+        "Node.js"
+      ],
+      "link": "#"
+    },
+    {
+      "title": "AI Image Generator",
+      "description": "SaaS application leveraging Stable Diffusion for generating custom artwork.",
+      "images": [],
+      "tags": [
+        "Python",
+        "React",
+        "AI/ML",
+        "Stripe"
+      ],
+      "link": "#"
+    },
+    {
+      "title": "Fitness Workout Planner",
+      "description": "Mobile-first workout scheduling and tracking application.",
+      "images": [],
+      "tags": [
+        "PWA",
+        "React",
+        "Supabase"
+      ],
+      "link": "#"
+    },
+    {
+      "title": "Crypto Portfolio",
+      "description": "Real-time cryptocurrency tracking dashboard with trading history.",
+      "images": [],
+      "tags": [
+        "Web3",
+        "Next.js",
+        "Solidity"
+      ],
+      "link": "#"
+    },
+    {
+      "title": "Recipe Finder",
+      "description": "AI-powered recipe recommendation engine based on available ingredients.",
+      "images": [],
+      "tags": [
+        "OpenAI",
+        "React",
+        "Node.js"
+      ],
+      "link": "#"
+    },
+    {
+      "title": "Virtual Event Platform",
+      "description": "Immersive 3D event space for virtual conferences and meetups.",
+      "images": [],
+      "tags": [
+        "Three.js",
+        "WebGL",
+        "Firebase"
+      ],
+      "link": "#"
+    },
+    {
+      "title": "Learning Management System",
+      "description": "Comprehensive platform for online courses and student progress tracking.",
+      "images": [],
+      "tags": [
+        "Django",
+        "Vue.js",
+        "PostgreSQL"
+      ],
+      "link": "#"
+    }
+  ],
+  "contact": {
+    "email": "mohammedhamoudi93@gmail.com",
+    "phone": "+212 617233671",
+    "cta": "Let’s start building your next project together with confidence, security, and innovation."
+  },
+  "socialMedia": [
+    {
+      "platform": "Youtube",
+      "url": "https://youtube.com",
+      "icon": "Youtube"
+    },
+    {
+      "platform": "LinkedIn",
+      "url": "https://linkedin.com",
+      "icon": "Linkedin"
+    },
+    {
+      "platform": "GitHub",
+      "url": "https://github.com/hamoudi-mohammed",
+      "icon": "Github"
+    },
+    {
+      "platform": "Instagram",
+      "url": "https://instagram.com",
+      "icon": "Instagram"
+    }
+  ],
+  "branding": {
+    "logo": "/uploads/1766317312430_a-sleek-modern-logo-design-featuring-the_R5xbA4hfQwSZjqu6I3HLZA_felag0cFRcqmynHF3iHESg_(1).png",
+    "appName": "MoTechPro"
+  },
+  "settings": {
+    "adminPassword": "admin1234"
+  },
+  "archive": {
+    "services": [],
+    "projects": [],
+    "messages": [],
+    "socialMedia": []
+  }
+}
